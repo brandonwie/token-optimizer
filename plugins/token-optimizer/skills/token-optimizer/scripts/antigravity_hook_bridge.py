@@ -319,42 +319,44 @@ def handle_pre_invocation(payload: dict) -> dict:
 
 
 def handle_pre_tool_use(payload: dict) -> dict:
+    _PASSTHROUGH = {"decision": "ask"}
+
     if os.name == "nt":
-        return {}
+        return _PASSTHROUGH
     if os.environ.get("TOKEN_OPTIMIZER_BASH_COMPRESS", "").strip() == "0":
-        return {}
+        return _PASSTHROUGH
 
     tool_call = payload.get("toolCall")
     if not isinstance(tool_call, dict):
-        return {}
+        return _PASSTHROUGH
     if tool_call.get("name") != "run_command":
-        return {}
+        return _PASSTHROUGH
     args = tool_call.get("args")
     if not isinstance(args, dict):
-        return {}
+        return _PASSTHROUGH
     command = args.get("CommandLine")
     if not isinstance(command, str) or not command:
-        return {}
+        return _PASSTHROUGH
 
     try:
         import bash_hook as _bash_hook
     except Exception:
-        return {}
+        return _PASSTHROUGH
 
     if _bash_hook._has_dangerous_chars(command):
-        return {}
+        return _PASSTHROUGH
     if not _bash_hook._is_whitelisted(command):
-        return {}
+        return _PASSTHROUGH
 
     compress_path = _SCRIPT_DIR / "bash_compress.py"
     try:
         if not compress_path.is_file():
-            return {}
+            return _PASSTHROUGH
         original_tokens = shlex.split(command)
         if not original_tokens:
-            return {}
+            return _PASSTHROUGH
     except ValueError:
-        return {}
+        return _PASSTHROUGH
 
     rewritten = (
         shlex.quote(sys.executable)
@@ -477,11 +479,13 @@ def main(argv=None) -> int:
     try:
         from runtime_env import antigravity_home
     except Exception:
+        if event == "pre-tool-use":
+            _emit({"decision": "ask"})
         return 0
 
     try:
         if not _consent_ok(antigravity_home()):
-            _emit({})
+            _emit({"decision": "ask"} if event == "pre-tool-use" else {})
             return 0
 
         if event == "pre-invocation":
@@ -494,11 +498,11 @@ def main(argv=None) -> int:
             return 0
         _emit(out)
     except Exception:
-        # Fail open: never break the Antigravity loop (R15). But never
-        # silently: a hook that never fires is undiagnosable without a trace.
-        # Guarded — a closed/full stderr must not turn fail-open into
-        # fail-hung.
+        # Fail open: never break the Antigravity loop (R15). For pre-tool-use,
+        # emit {"decision": "ask"} so Antigravity does not block the command.
         try:
+            if event == "pre-tool-use":
+                _emit({"decision": "ask"})
             import traceback
             traceback.print_exc(file=sys.stderr)
         except Exception:

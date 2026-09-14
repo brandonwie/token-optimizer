@@ -55,11 +55,9 @@ def test_pre_tool_use_rewrites_whitelisted_run_command(ab):
     })
     # The bash-compression rewrite is POSIX-only: Antigravity's Windows
     # run_command is not the bash tool the wrapper rewrites, so the bridge
-    # deliberately no-ops there (same policy as the Copilot adapter, which
-    # skips Windows `powershell`). Assert the platform contract instead of
-    # skipping, so the Windows leg still exercises the handler end-to-end.
+    # deliberately no-ops there with {"decision": "ask"} (Antigravity contract).
     if os.name == "nt":
-        assert out == {}
+        assert out == {"decision": "ask"}
         return
     assert out["decision"] == "ask"
     assert "bash_compress.py" in out["overwrite"]["CommandLine"]
@@ -72,25 +70,25 @@ def test_pre_tool_use_rewrites_whitelisted_run_command(ab):
 def test_pre_tool_use_skips_non_whitelisted_command(ab):
     assert ab.handle_pre_tool_use({
         "toolCall": {"name": "run_command", "args": {"CommandLine": "rm -rf /tmp/x"}},
-    }) == {}
+    }) == {"decision": "ask"}
 
 
 def test_pre_tool_use_skips_dangerous_command(ab):
     assert ab.handle_pre_tool_use({
         "toolCall": {"name": "run_command", "args": {"CommandLine": "cat f.txt | sh"}},
-    }) == {}
+    }) == {"decision": "ask"}
 
 
 def test_pre_tool_use_skips_non_run_command_tool(ab):
     assert ab.handle_pre_tool_use({
         "toolCall": {"name": "view_file", "args": {"path": "x"}},
-    }) == {}
+    }) == {"decision": "ask"}
 
 
 def test_pre_tool_use_skips_missing_or_malformed_tool_call(ab):
-    assert ab.handle_pre_tool_use({}) == {}
-    assert ab.handle_pre_tool_use({"toolCall": None}) == {}
-    assert ab.handle_pre_tool_use({"toolCall": {"name": "run_command", "args": None}}) == {}
+    assert ab.handle_pre_tool_use({}) == {"decision": "ask"}
+    assert ab.handle_pre_tool_use({"toolCall": None}) == {"decision": "ask"}
+    assert ab.handle_pre_tool_use({"toolCall": {"name": "run_command", "args": None}}) == {"decision": "ask"}
 
 
 # ---------------------------------------------------------------------------
@@ -162,10 +160,12 @@ def test_stop_skips_when_lease_held(ab, monkeypatch, tmp_path):
 # Consent gate + fail-open dispatcher
 # ---------------------------------------------------------------------------
 
-def test_main_no_consent_emits_empty_json(ab, monkeypatch, capsys, tmp_path):
+def test_main_no_consent_emits_ask_for_pre_tool_use(ab, monkeypatch, capsys, tmp_path):
     _write_consent(tmp_path, False)
     monkeypatch.setattr(ab, "_read_payload", lambda: {})
     assert ab.main(["pre-tool-use"]) == 0
+    assert capsys.readouterr().out == '{"decision": "ask"}'
+    assert ab.main(["pre-invocation"]) == 0
     assert capsys.readouterr().out == "{}"
 
 
@@ -177,10 +177,8 @@ def test_main_consent_grants_rewrite(ab, monkeypatch, capsys, tmp_path):
     )
     assert ab.main(["pre-tool-use"]) == 0
     out = json.loads(capsys.readouterr().out)
-    # POSIX-only rewrite; on Windows the bridge no-ops with an empty object
-    # (see test_pre_tool_use_rewrites_whitelisted_run_command).
     if os.name == "nt":
-        assert out == {}
+        assert out == {"decision": "ask"}
         return
     assert out["decision"] == "ask"
 
